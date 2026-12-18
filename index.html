@@ -91,7 +91,7 @@ function send(b){
   if(!ch)return;
   if(busy){pending=b;return}
   busy=true;
-  (ch.properties.writeWithoutResponse?ch.writeValueWithoutResponse(new Uint8Array(b)):ch.writeValue(new Uint8Array(b))).catch(function(e){log('write: '+e.message)}).then(function(){
+  (ch.properties.writeWithoutResponse?ch.writeValueWithoutResponse(new Uint8Array(b)):ch.writeValue(new Uint8Array(b))).catch(function(e){log('write: '+err(e))}).then(function(){
     busy=false;
     if(pending){var p=pending;pending=null;send(p)}
   });
@@ -102,31 +102,45 @@ function setBr(v){$('br').value=v;send([0x7E,0x04,0x01,Math.round(v),0x01,0xFF,0
 function power(on){send(on?[0x7E,0,4,0xF0,0,1,0xFF,0,0xEF]:[0x7E,0,4,0,0,0,0xFF,0,0xEF])}
 
 function log(t){var l=$('log');l.style.display='block';l.textContent+=t+'\n'}
-var SV=[0xfff0,0xffe0,0xffe5,0xae00,0xfff5,0x1800,0x180a];
+function U(n){return '0000'+n+'-0000-1000-8000-00805f9b34fb'}
+var SV=['fff0','ffe0','ffe5','ae00','fff5','ff00','ffd0'].map(U);
+function err(e){
+  if(e==null)return 'невідома помилка';
+  if(typeof e==='string')return e;
+  var t=(e.name||'')+' '+(e.message||'');
+  if(t.trim())return t;
+  try{return JSON.stringify(e)}catch(x){return String(e)}
+}
 $('btnConn').onclick=async function(){
   try{
-    st('Пошук…');
-    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SV.concat(['0000fff0-0000-1000-8000-00805f9b34fb'])});
+    st('Пошук…');log('1. вибір пристрою');
+    dev=await navigator.bluetooth.requestDevice({acceptAllDevices:true,optionalServices:SV});
+    log('2. вибрано: '+(dev.name||'без назви'));
     dev.addEventListener('gattserverdisconnected',function(){ch=null;$('ctl').style.display='none';$('conn').style.display='block';st('Відключено')});
-    st('Підключення до '+(dev.name||'пристрою')+'…');
+    st('Підключення…');
     var s=await dev.gatt.connect();
-    var svs=await s.getPrimaryServices();
+    log('3. GATT підключено');
     var pick=null;
-    for(var i=0;i<svs.length;i++){
-      var cs=await svs[i].getCharacteristics();
+    for(var i=0;i<SV.length&&!pick;i++){
+      var sv=null;
+      try{sv=await s.getPrimaryService(SV[i])}catch(e){continue}
+      log('сервіс '+SV[i].substr(4,4));
+      var cs=[];
+      try{cs=await sv.getCharacteristics()}catch(e){log('  характеристики: '+err(e));continue}
       for(var j=0;j<cs.length;j++){
         var p=cs[j].properties;
-        log(svs[i].uuid.substr(4,4)+' / '+cs[j].uuid.substr(4,4)+(p.writeWithoutResponse?' W-NR':'')+(p.write?' W':''));
-        if(!(p.write||p.writeWithoutResponse))continue;
-        if(cs[j].uuid.indexOf('0000fff3')===0){pick=cs[j]}
-        else if(!pick&&svs[i].uuid.indexOf('0000fff0')!==0)pick=pick||cs[j];
+        log('  '+cs[j].uuid.substr(4,4)+(p.writeWithoutResponse?' W-NR':'')+(p.write?' W':''));
+        if(p.write||p.writeWithoutResponse){
+          if(cs[j].uuid.indexOf('0000fff3')===0){pick=cs[j];break}
+          if(!pick)pick=cs[j];
+        }
       }
     }
-    if(!pick)throw new Error('не знайдено канал керування (див. журнал нижче)');
-    ch=pick;
+    if(!pick)throw 'не знайдено канал керування (див. журнал)';
+    ch=pick;log('4. готово');
     $('ctl').style.display='block';$('conn').style.display='none';
     st('Підключено: '+(dev.name||'LED'));
-  }catch(e){st('Помилка: '+e.message);log('ERR '+e.name+': '+e.message)}
+  }catch(e){st('Помилка: '+err(e));log('ERR '+err(e))}
 };
 $('dc').onclick=function(){stopMusic();if(dev&&dev.gatt.connected)dev.gatt.disconnect()};
 $('on').onclick=function(){power(true)};
